@@ -5,6 +5,7 @@ Point it at your folder of Slippi replays (`.slp`), give it your connect code, a
 | Check | What it looks for | Why it matters |
 | --- | --- | --- |
 | **Snapback (X / Y)** | After you release the stick from a hard hold, it briefly reads on the *opposite* side for 1–2 frames | Unwanted dashbacks, turnarounds, jumps, fastfalls |
+| **Stick flicker** | A steady stick jumps far away (≥ 0.8) for only 1–2 frames and snaps back, or makes 3+ huge jumps in a row. Left/right dash-dance movement, grab mashing, and 2-frame taps from neutral (fastfall, shine) are ignored | Dirty/worn potentiometer or damaged ribbon cable causing phantom inputs |
 | **Resting center** | Most common near-center raw X value (should be ≈ 0) | Off-center sticks eat the dead zone → drift |
 | **Main / C-stick drift** | The stick sitting motionless at a light tilt for ≥ 1 second, repeatedly | Stick not returning to center |
 | **Cardinal & diagonal reach** | Max value reached in each of the 8 directions | Worn gate/notches, bad calibration, failing pot |
@@ -12,6 +13,8 @@ Point it at your folder of Slippi replays (`.slp`), give it your connect code, a
 | **Trigger resting value** | Analog L/R value while not pressed | Accidental light shields / air dodges |
 | **Trigger click dropouts** | The digital L/R click dropping for 1–2 frames while the trigger is fully held | Worn digital switch → missed wavedashes, techs, shields |
 | **Button chatter** | A press, a release of exactly one frame, then another press | Dirty/worn switch registering one press as two |
+
+The tool also works out whether the stick is analog or a **digital box controller** (one whose stick jumps from center to the rim in a single frame ≥ 95% of the time). For box controllers the analog-only checks (snapback, center, drift, flicker) are skipped.
 
 Each check is graded **OK / WATCH / PROBLEM**, or **N/A** when there isn't enough data (e.g. you never pushed that direction).
 
@@ -43,7 +46,7 @@ Options:
 | `-c, --code <code>` | Connect code to analyze (required). Case-insensitive; `ABCD-123` also works. |
 | `-n, --limit <n>` | Only analyze your newest *n* games (useful after swapping controllers). |
 | `--no-recursive` | Don't search sub-folders. |
-| `--json` | Machine-readable output, including per-game metrics so you can see trends over time. |
+| `--json` | Machine-readable output, including per-game metrics so you can see trends over time, and the frame numbers of any stick flickers (`stickFlickerFrames`) so you can find them in the replay. |
 | `-v, --verbose` | Explain every check, not just the flagged ones. |
 
 Exit codes: `0` no problems found, `1` usage error, `2` no games for that code, `3` a PROBLEM was found.
@@ -81,6 +84,7 @@ Replays are parsed with [`@slippi/slippi-js`](https://github.com/project-slippi/
 
 - Stick values in replays are Melee's **processed** values (after the dead zone and any UCF/controller-fix processing). Only the X axis has a raw value recorded, so center offset and raw range are X-only.
 - Snapback that a modded controller or firmware filters out won't show up, and that's expected: the tool measures what the game actually saw.
+- The flicker check's pattern never appeared in about 66 minutes of sample analog-stick play, so it is tuned to be strict. A single event isn't graded; it needs repeat occurrences.
 - Thresholds are first-pass estimates. If you have replays from controllers with known issues, tuning `src/thresholds.ts` against them is the best way to improve accuracy.
 
 ## Development

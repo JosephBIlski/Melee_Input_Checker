@@ -40,9 +40,35 @@ export const TRIGGER = {
   FLOOR_PERCENTILE: 0.1,
 } as const;
 
+export const FLICKER = {
+  /** A "very large hop" in processed stick distance (rim-to-center is 1.0, notch-to-cardinal ~0.77). */
+  HOP: 0.8,
+  /** Max frames the stick may sit at the far value before returning. */
+  MAX_FRAMES: 2,
+  /** Frames the stick must be steady before a spike for it to count. */
+  STEADY_FRAMES: 3,
+  /** "Steady" = within this distance of the pre-spike position. */
+  STEADY_TOLERANCE: 0.05,
+  /** The stick must come back to within this distance of where it started. */
+  RETURN_TOLERANCE: 0.15,
+  /** Points with |y| at or below this are on the left/right (dash-dance) path and are ignored. */
+  HORIZONTAL_BAND: 0.3,
+  /** Hops in a row (each >= HOP, one frame apart) that count as an oscillation. */
+  OSCILLATION_HOPS: 3,
+} as const;
+
+export const DIGITAL = {
+  /** Magnitude counted as "on the rim". */
+  RIM: 0.9,
+  /** If at least this share of center-to-rim moves take a single frame, it's a digital (box) controller. */
+  INSTANT_RATIO: 0.95,
+  MIN_TRANSITIONS: 100,
+} as const;
+
 /** Severity cut-offs. `watch` = worth keeping an eye on, `problem` = likely hardware fault. */
 export const GRADE = {
-  snapbackRate: { watch: 0.04, problem: 0.1, minSamples: 50 },
+  // Sample replays from healthy-looking analog sticks measured 0-8%.
+  snapbackRate: { watch: 0.08, problem: 0.15, minSamples: 50 },
   rawCenterOffset: { watch: 7, problem: 14, minSamples: 600 },
   mainDriftFraction: { watch: 0.01, problem: 0.05, minSamples: 3600 },
   cDriftFraction: { watch: 0.005, problem: 0.03, minSamples: 3600 },
@@ -52,4 +78,6 @@ export const GRADE = {
   triggerFloor: { watch: 0.15, problem: 0.3, minSamples: 600 },
   triggerFlickerRate: { watch: 0.02, problem: 0.08, minSamples: 30 },
   buttonBounceRate: { watch: 0.03, problem: 0.08, minSamples: 50, minEvents: 3 },
+  /** Spikes + oscillations per minute of play. Healthy analog sticks measured ~0. */
+  stickFlickerPerMinute: { watch: 0.1, problem: 0.5, minSamples: 5 * 60 * 60, minEvents: 3 },
 } as const;

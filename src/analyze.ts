@@ -1,4 +1,4 @@
-import { DRIFT, STICK, TRIGGER } from "./thresholds.js";
+import { DIGITAL, DRIFT, FLICKER, STICK, TRIGGER } from "./thresholds.js";
 import {
   AxisSnapStats,
   BUTTONS,
@@ -7,9 +7,11 @@ import {
   Cardinal,
   Diagonal,
   DriftStats,
+  FlickerStats,
   InputFrame,
   InputStats,
   ReachSample,
+  TravelStats,
   TriggerStats,
 } from "./types.js";
 
@@ -39,6 +41,8 @@ export function emptyStats(): InputStats {
     diagonal: { upRight: emptyReach(), upLeft: emptyReach(), downRight: emptyReach(), downLeft: emptyReach() },
     triggers: { L: emptyTrigger(), R: emptyTrigger() },
     buttons,
+    flicker: { spikes: 0, oscillations: 0 },
+    travel: { transitions: 0, instant: 0 },
   };
 }
 
@@ -75,6 +79,10 @@ export function mergeStats(a: InputStats, b: InputStats): InputStats {
     a.buttons[btn].presses += b.buttons[btn].presses;
     a.buttons[btn].bounces += b.buttons[btn].bounces;
   }
+  a.flicker.spikes += b.flicker.spikes;
+  a.flicker.oscillations += b.flicker.oscillations;
+  a.travel.transitions += b.travel.transitions;
+  a.travel.instant += b.travel.instant;
   return a;
 }
 
@@ -237,6 +245,98 @@ export function analyzeButton(pressed: boolean[], skip: boolean[] = []): ButtonS
   return { presses, bounces };
 }
 
+/**
+ * Main-stick flicker: the stick reading jumps a long way for only 1-2 frames.
+ *
+ * Two patterns are counted:
+ *  - spike: the stick is steady, hops >= FLICKER.HOP away for 1-2 frames, then
+ *    lands back where it was. A thumb can't really do that; a dirty
+ *    potentiometer or damaged ribbon cable can.
+ *  - oscillation: OSCILLATION_HOPS or more very large hops on consecutive frames.
+ *
+ * Anything whose whole path stays on the left/right axis is ignored (dash
+ * dancing), as are frames spent mashing out of grabs. A 2-frame excursion from
+ * neutral is also ignored, as that is a normal quick tap (fastfall, shine, tap jump).
+ */
+export function detectStickFlicker(
+  xs: number[],
+  ys: number[],
+  skip: boolean[] = [],
+): FlickerStats & { events: number[] } {
+  const pt = (i: number): [number, number] => [xs[i], ys[i]];
+  const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const onDashPath = (pts: [number, number][]) => pts.every((p) => Math.abs(p[1]) <= FLICKER.HORIZONTAL_BAND);
+  const out = { spikes: 0, oscillations: 0, events: [] as number[] };
+  const n = xs.length;
+
+  let i = FLICKER.STEADY_FRAMES;
+  while (i < n) {
+    const A = pt(i - 1);
+    if (skip[i] || dist(pt(i), A) < FLICKER.HOP) {
+      i++;
+      continue;
+    }
+
+    // Oscillation: several very large hops back-to-back.
+    let hops = 1;
+    while (i + hops < n && !skip[i + hops] && dist(pt(i + hops), pt(i + hops - 1)) >= FLICKER.HOP) hops++;
+    if (hops >= FLICKER.OSCILLATION_HOPS) {
+      const pts = Array.from({ length: hops + 1 }, (_, k) => pt(i - 1 + k));
+      if (!onDashPath(pts)) {
+        out.oscillations++;
+        out.events.push(i);
+      }
+      i += hops;
+      continue;
+    }
+
+    // Spike: steady beforehand, far away for 1-2 frames, then back.
+    let steady = true;
+    for (let k = i - FLICKER.STEADY_FRAMES; k < i - 1; k++) steady &&= dist(pt(k), A) <= FLICKER.STEADY_TOLERANCE;
+    if (steady) {
+      for (let len = 1; len <= FLICKER.MAX_FRAMES && i + len < n; len++) {
+        if (dist(pt(i + len - 1), A) < FLICKER.HOP) break;
+        if (len === 2 && isNeutral(A[0]) && isNeutral(A[1])) break;
+        if (dist(pt(i + len), A) > FLICKER.RETURN_TOLERANCE) continue;
+        const pts = Array.from({ length: len + 2 }, (_, k) => pt(i - 1 + k));
+        if (!onDashPath(pts) && !skip[i + len]) {
+          out.spikes++;
+          out.events.push(i);
+          i += len;
+        }
+        break;
+      }
+    }
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Center-to-rim travel. Analog sticks usually pass through in-between values;
+ * digital (box/rectangle) controllers jump straight to the rim every time.
+ */
+export function measureTravel(xs: number[], ys: number[]): TravelStats {
+  const mag = (i: number) => Math.hypot(xs[i], ys[i]);
+  const atCenter = (i: number) => xs[i] === 0 && ys[i] === 0;
+  let transitions = 0;
+  let instant = 0;
+  for (let i = 1; i < xs.length; i++) {
+    if (mag(i) < DIGITAL.RIM || mag(i - 1) >= DIGITAL.RIM) continue;
+    // walk back through in-between values to see if this move started at center
+    let k = i - 1;
+    while (k > 0 && i - k < 6 && !atCenter(k) && mag(k) < DIGITAL.RIM) k--;
+    if (!atCenter(k)) continue;
+    transitions++;
+    if (k === i - 1) instant++;
+  }
+  return { transitions, instant };
+}
+
+export function isDigitalController(t: TravelStats): boolean {
+  return t.transitions >= DIGITAL.MIN_TRANSITIONS && t.instant / t.transitions >= DIGITAL.INSTANT_RATIO;
+}
+
 // ---------------------------------------------------------------------------
 // Per-game analysis
 // ---------------------------------------------------------------------------
@@ -281,6 +381,10 @@ export function analyzeFrames(frames: InputFrame[]): InputStats {
 
   const mashing = frames.map((f) => f.mashing);
   for (const b of BUTTON_NAMES) s.buttons[b] = analyzeButton(has(BUTTONS[b]), mashing);
+
+  const fl = detectStickFlicker(jx, jy, mashing);
+  s.flicker = { spikes: fl.spikes, oscillations: fl.oscillations };
+  s.travel = measureTravel(jx, jy);
 
   return s;
 }

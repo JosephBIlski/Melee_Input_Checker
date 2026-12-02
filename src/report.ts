@@ -19,6 +19,7 @@ export interface ReportHeader {
   skippedNotFound: number;
   errors: number;
   controllerFixes: Record<string, number>;
+  controllerType: string;
   dateRange: [string, string] | null;
 }
 
@@ -36,6 +37,7 @@ export function formatReport(h: ReportHeader, findings: Finding[], overall: Seve
   const fixes = Object.entries(h.controllerFixes)
     .map(([k, v]) => `${k} ×${v}`)
     .join(", ");
+  lines.push(`  Stick type: ${h.controllerType}`);
   if (fixes) lines.push(`  Controller fix (Dolphin/UCF setting): ${fixes}`);
   lines.push("");
 

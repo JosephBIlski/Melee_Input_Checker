@@ -80,6 +80,24 @@ export interface InputStats {
   diagonal: Record<Diagonal, ReachSample>;
   triggers: { L: TriggerStats; R: TriggerStats };
   buttons: Record<ButtonName, ButtonStats>;
+  /** Main-stick 1-2 frame spikes / rapid oscillation (possible pot or ribbon fault). */
+  flicker: FlickerStats;
+  /** How the stick travels from center to the rim (used to recognise digital/box controllers). */
+  travel: TravelStats;
+}
+
+export interface FlickerStats {
+  /** Steady stick jumps far away for 1-2 frames, then snaps back to where it was. */
+  spikes: number;
+  /** Three or more consecutive very large hops in a row. */
+  oscillations: number;
+}
+
+export interface TravelStats {
+  /** Center-to-rim movements. */
+  transitions: number;
+  /** ...of which completed in a single frame with no in-between value. */
+  instant: number;
 }
 
 export type Severity = "ok" | "watch" | "problem" | "insufficient";

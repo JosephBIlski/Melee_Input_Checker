@@ -2,7 +2,7 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { analyzeFrames, emptyStats, mergeStats } from "./analyze.js";
+import { analyzeFrames, detectStickFlicker, emptyStats, isDigitalController, mergeStats } from "./analyze.js";
 import { evaluate, overallSeverity } from "./evaluate.js";
 import { extractGame, findSlpFiles, normalizeCode } from "./extract.js";
 import { formatReport } from "./report.js";
@@ -87,6 +87,11 @@ function main() {
     mergeStats(total, stats);
     if (g.controllerFix) controllerFixes[g.controllerFix] = (controllerFixes[g.controllerFix] ?? 0) + 1;
     if (g.startAt) dates.push(g.startAt);
+    const flicker = detectStickFlicker(
+      g.frames.map((f) => f.jx),
+      g.frames.map((f) => f.jy),
+      g.frames.map((f) => f.mashing),
+    );
     perGame.push({
       file: g.file,
       startAt: g.startAt,
@@ -97,6 +102,8 @@ function main() {
       cDriftFrames: stats.cDrift.frames,
       triggerFlickersL: stats.triggers.L.flickers,
       triggerFlickersR: stats.triggers.R.flickers,
+      stickFlickerFrames: flicker.events.slice(0, 20).map((i) => g.frames[i].frame),
+      instantTravelRatio: ratio(stats.travel.instant, stats.travel.transitions),
     });
   }
   if (progress) process.stderr.write("\r\x1b[K");
@@ -110,6 +117,10 @@ function main() {
   }
 
   const findings = evaluate(total);
+  const instantRatio = ratio(total.travel.instant, total.travel.transitions);
+  const controllerType = isDigitalController(total.travel)
+    ? `digital / box controller (${pct(instantRatio)} of center-to-rim moves are instant)`
+    : `analog stick${instantRatio === null ? "" : ` (${pct(instantRatio)} of center-to-rim moves are instant)`}`;
   const overall = overallSeverity(findings);
   dates.sort();
   const dateRange: [string, string] | null = dates.length ? [dates[0].slice(0, 10), dates[dates.length - 1].slice(0, 10)] : null;
@@ -126,6 +137,7 @@ function main() {
           skippedPlayerNotFound: notFound,
           errors,
           controllerFixes,
+          controllerType,
           dateRange,
           overall,
           findings,
@@ -147,6 +159,7 @@ function main() {
           skippedNotFound: notFound,
           errors,
           controllerFixes,
+          controllerType,
           dateRange,
         },
         findings,
@@ -159,5 +172,6 @@ function main() {
 }
 
 const ratio = (a: number, b: number) => (b > 0 ? Number((a / b).toFixed(4)) : null);
+const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
 
 main();

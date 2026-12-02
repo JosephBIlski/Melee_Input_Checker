@@ -5,7 +5,10 @@ import {
   analyzeTrigger,
   detectDrift,
   detectSnapback,
+  detectStickFlicker,
+  isDigitalController,
   measureReach,
+  measureTravel,
 } from "../src/analyze.js";
 import { evaluate, overallSeverity } from "../src/evaluate.js";
 import { BUTTONS, InputFrame } from "../src/types.js";
@@ -94,6 +97,72 @@ describe("analyzeButton", () => {
   });
 });
 
+describe("detectStickFlicker", () => {
+  const run = (pts: [number, number][]) =>
+    detectStickFlicker(
+      pts.map((p) => p[0]),
+      pts.map((p) => p[1]),
+    );
+  const hold = (p: [number, number], n: number) => repeat(p, n);
+
+  it("flags a 1-frame jump away from a steady hold that snaps back", () => {
+    const r = run([...hold([0, -1], 10), [0.7, 0.7], ...hold([0, -1], 10)]);
+    expect(r.spikes).toBe(1);
+    expect(r.events).toEqual([10]);
+  });
+
+  it("flags a 2-frame jump from a held position", () => {
+    const r = run([...hold([-0.7, -0.7], 10), [0.6, 0.5], [0.6, 0.5], ...hold([-0.7, -0.7], 10)]);
+    expect(r.spikes).toBe(1);
+  });
+
+  it("flags a 1-frame jump from neutral", () => {
+    expect(run([...hold([0, 0], 10), [0.1, 0.95], ...hold([0, 0], 10)]).spikes).toBe(1);
+  });
+
+  it("ignores a 2-frame tap from neutral (fastfall / shine)", () => {
+    expect(run([...hold([0, 0], 10), [0, -1], [0, -1], ...hold([0, 0], 10)]).spikes).toBe(0);
+  });
+
+  it("ignores dash dancing along the left/right axis", () => {
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 10; k++) pts.push(...hold([1, 0], 3), [-1, 0], [1, 0], ...hold([-1, 0], 3));
+    const r = run(pts);
+    expect(r.spikes + r.oscillations).toBe(0);
+  });
+
+  it("ignores a normal move to a new position", () => {
+    expect(run([...hold([0, 0], 10), ...hold([0, 1], 10), ...hold([0.7, -0.7], 10)]).spikes).toBe(0);
+  });
+
+  it("flags rapid back-and-forth flicker off the horizontal axis", () => {
+    const r = run([...hold([0, 0], 10), [0, 1], [0, -1], [0, 1], [0, -1], ...hold([0, 0], 10)]);
+    expect(r.oscillations).toBe(1);
+  });
+
+  it("skips frames spent mashing", () => {
+    const pts: [number, number][] = [...hold([0, 0], 10), [0, 1], ...hold([0, 0], 10)];
+    const skip = pts.map(() => true);
+    expect(detectStickFlicker(pts.map((p) => p[0]), pts.map((p) => p[1]), skip).spikes).toBe(0);
+  });
+});
+
+describe("measureTravel", () => {
+  it("recognises a digital controller by instant center-to-rim moves", () => {
+    const xs: number[] = [];
+    for (let k = 0; k < 150; k++) xs.push(0, 0, 1, 1, 0, 0);
+    const t = measureTravel(xs, repeat(0, xs.length));
+    expect(t.transitions).toBe(150);
+    expect(isDigitalController(t)).toBe(true);
+  });
+
+  it("treats gradual travel as analog", () => {
+    const xs: number[] = [];
+    for (let k = 0; k < 150; k++) xs.push(0, 0.5, 1, 1, 0, 0);
+    expect(isDigitalController(measureTravel(xs, repeat(0, xs.length)))).toBe(false);
+  });
+});
+
 /** Build a synthetic game: lots of right/left dashes, with optional snapback. */
 function syntheticGame(snapEvery: number): InputFrame[] {
   const frames: InputFrame[] = [];
@@ -112,6 +181,7 @@ function syntheticGame(snapEvery: number): InputFrame[] {
     });
   for (let i = 0; i < 400; i++) {
     const dir = i % 2 === 0 ? 1 : -1;
+    push(dir * 0.5); // analog sticks pass through in-between values
     for (let k = 0; k < 8; k++) push(dir, k < 3 ? BUTTONS.A : 0);
     if (snapEvery > 0 && i % snapEvery === 0) push(-dir * 0.4);
     for (let k = 0; k < 6; k++) push(0);
@@ -124,6 +194,13 @@ describe("end to end", () => {
     const f = evaluate(analyzeFrames(syntheticGame(0)));
     expect(f.find((x) => x.id === "snapback-x")?.severity).toBe("ok");
     expect(f.find((x) => x.id === "drift-main")?.severity).toBe("ok");
+  });
+
+  it("skips analog-only checks for a digital controller", () => {
+    const frames = syntheticGame(0).filter((f) => Math.abs(f.jx) !== 0.5);
+    const f = evaluate(analyzeFrames(frames));
+    expect(f.find((x) => x.id === "snapback-x")?.severity).toBe("insufficient");
+    expect(f.find((x) => x.id === "stick-flicker")?.severity).toBe("insufficient");
   });
 
   it("flags heavy snapback as a problem", () => {

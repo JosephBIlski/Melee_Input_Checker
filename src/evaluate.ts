@@ -1,3 +1,4 @@
+import { isDigitalController } from "./analyze.js";
 import { GRADE, STICK, TRIGGER } from "./thresholds.js";
 import { BUTTON_NAMES, Cardinal, Diagonal, Finding, InputStats, Severity } from "./types.js";
 
@@ -285,17 +286,59 @@ function worse(a: Severity, b: Severity): Severity {
   return ORDER.indexOf(b) > ORDER.indexOf(a) ? b : a;
 }
 
+function flickerFinding(s: InputStats): Finding {
+  const id = "stick-flicker";
+  const title = "Main stick flicker (1-2 frame jumps)";
+  const g = GRADE.stickFlickerPerMinute;
+  const { spikes, oscillations } = s.flicker;
+  const events = spikes + oscillations;
+  const minutes = s.frames / 3600;
+  const perMin = minutes > 0 ? events / minutes : 0;
+  const summary =
+    `${spikes} spike(s) where a steady stick jumped far away for 1-2 frames and snapped back, and ` +
+    `${oscillations} burst(s) of back-to-back large jumps (${perMin.toFixed(2)} per minute). ` +
+    `Left/right dash-dance movement is excluded.`;
+  const detail =
+    "A real thumb can't teleport the stick across the gate and back in 1-2 frames from a steady hold. " +
+    "Repeated cases point to a dirty or worn potentiometer, a damaged stick ribbon cable, or a loose " +
+    "connection. Use --json to get the frame numbers so you can check them in a replay or input viewer.";
+  if (s.frames < g.minSamples && events < g.minEvents)
+    return { id, title, severity: "insufficient", summary: `Only ${minutes.toFixed(1)} minutes analyzed. ${summary}` };
+  return {
+    id,
+    title,
+    severity: events >= g.minEvents ? gradeHigh(perMin, g) : "ok",
+    metric: perMin,
+    summary,
+    detail,
+  };
+}
+
+/** Checks that assume an analog stick and are meaningless on digital (box) controllers. */
+const ANALOG_STICK_CHECKS = new Set(["snapback-x", "snapback-y", "stick-center", "drift-main", "stick-flicker"]);
+
 export function evaluate(s: InputStats): Finding[] {
-  return [
+  const findings = [
     snapbackFinding("X", s.snapX.releases, s.snapX.snapbacks),
     snapbackFinding("Y", s.snapY.releases, s.snapY.snapbacks),
     rawCenterFinding(s),
     driftFinding("main", s.mainDrift, s.frames, GRADE.mainDriftFraction),
+    flickerFinding(s),
     driftFinding("c", s.cDrift, s.frames, GRADE.cDriftFraction),
     ...reachFindings(s),
     ...triggerFindings(s),
     ...buttonFindings(s),
   ];
+  if (!isDigitalController(s.travel)) return findings;
+  return findings.map((f) =>
+    ANALOG_STICK_CHECKS.has(f.id)
+      ? {
+          ...f,
+          severity: "insufficient" as Severity,
+          summary: `Skipped: these replays look like a digital (box) controller. ${f.summary}`,
+        }
+      : f,
+  );
 }
 
 export function overallSeverity(findings: Finding[]): Severity {
