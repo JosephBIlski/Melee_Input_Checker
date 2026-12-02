@@ -1,4 +1,4 @@
-# slippi-controller-doctor
+# Melee Input Checker
 
 Point it at your folder of Slippi replays (`.slp`), give it your connect code, and it reads your recorded inputs to look for signs of controller hardware problems:
 
@@ -20,13 +20,40 @@ Each check is graded **OK / WATCH / PROBLEM**, or **N/A** when there isn't enoug
 
 > These are heuristics from recorded inputs, not a hardware test. Use them to know what to check with an input viewer or controller tester.
 
-## Install
+## Download (no install needed)
+
+Grab the file for your computer from the [latest release](https://github.com/JosephBIlski/Melee_Input_Checker/releases/latest). You don't need Node.js or anything else.
+
+| System | File |
+| --- | --- |
+| Windows | `melee-input-checker-windows-x64.exe` |
+| macOS (Apple Silicon) | `melee-input-checker-macos-arm64.zip` |
+| Linux | `melee-input-checker-linux-x64.tar.gz` |
+
+**Double-click it.** A window opens and asks for:
+
+1. **Your replay folder.** Press Enter to use the default Slippi folder if it's found, or drag the folder into the window.
+2. **Your connect code,** e.g. `ABCD#123`.
+
+The report prints in the window, which stays open until you press Enter.
+
+The programs aren't code-signed, so the first launch shows a warning:
+
+- **Windows:** "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **macOS:** unzip, then double-click. If macOS says it can't verify the developer, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** next to `melee-input-checker`, and launch it again.
+- **Linux:** `tar -xzf melee-input-checker-linux-x64.tar.gz && ./melee-input-checker`
+
+The download is large (about 40–120 MB) because it bundles its own copy of Node.js.
+
+The same file also works from a terminal with the options below, e.g. `melee-input-checker-windows-x64.exe "C:\Users\me\Documents\Slippi" -c ABCD#123`.
+
+## Run from source
 
 Requires Node.js 18+.
 
 ```bash
-git clone <this repo>
-cd slippi-controller-doctor
+git clone https://github.com/JosephBIlski/Melee_Input_Checker.git
+cd Melee_Input_Checker
 npm install
 npm run build
 ```
@@ -90,6 +117,18 @@ Replays are parsed with [`@slippi/slippi-js`](https://github.com/project-slippi/
 ## Development
 
 ```bash
-npm test        # unit tests (vitest)
-npm run build   # compile TypeScript to dist/
+npm test            # unit tests (vitest)
+npm run build       # compile TypeScript to dist/
+npm run build:exe   # standalone executable for this OS, written to release/
 ```
+
+### Publishing downloads
+
+`.github/workflows/release.yml` builds the Windows, macOS and Linux executables on GitHub's own machines. Push a version tag to build them and publish a release:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+You can also start it from the **Actions** tab with **Run workflow** to get the files as build artifacts without making a release.

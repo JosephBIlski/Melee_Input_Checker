@@ -2,3 +2,5 @@ node_modules
 dist/
 *.slp
 .DS_Store
+build/
+release/

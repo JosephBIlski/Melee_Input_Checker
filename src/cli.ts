@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { analyzeFrames, detectStickFlicker, emptyStats, isDigitalController, mergeStats } from "./analyze.js";
 import { evaluate, overallSeverity } from "./evaluate.js";
 import { extractGame, findSlpFiles, normalizeCode } from "./extract.js";
 import { formatReport } from "./report.js";
 
-const HELP = `Usage: slippi-controller-doctor <replay-dir> --code <CONNECT#CODE> [options]
+const HELP = `Usage: melee-input-checker <replay-dir> --code <CONNECT#CODE> [options]
 
 Reads every .slp replay in <replay-dir>, picks out the games played by the
 given Slippi connect code, and analyzes that player's recorded inputs for
@@ -20,9 +22,95 @@ Options:
       --json            Print machine-readable JSON instead of a text report
   -v, --verbose         Show explanations for every check, not just flagged ones
   -h, --help            Show this help
+
+Run with no arguments (or double-click the downloaded program) to be asked
+for the folder and connect code instead.
 `;
 
-function main() {
+interface RunOptions {
+  dir: string;
+  code: string;
+  limit?: number;
+  recursive: boolean;
+  json: boolean;
+  verbose: boolean;
+}
+
+/** An error with a message for the user and the exit code to use. */
+class UserError extends Error {
+  constructor(
+    message: string,
+    readonly exitCode = 1,
+  ) {
+    super(message);
+  }
+}
+
+function parseLimit(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const limit = Number.parseInt(raw, 10);
+  if (!Number.isFinite(limit) || limit <= 0) throw new UserError("--limit must be a positive integer");
+  return limit;
+}
+
+/** Strip the quotes terminals add when a folder is dragged into the window. */
+const cleanPath = (p: string) => {
+  const unquoted = p.trim().replace(/^(["'])(.*)\1$/, "$2");
+  // macOS/Linux terminals escape spaces ("My\ Replays"); Windows paths use backslashes as separators.
+  return process.platform === "win32" ? unquoted : unquoted.replace(/\\ /g, " ");
+};
+
+/** Likely default Slippi replay folders, most common first. */
+function defaultReplayDir(): string | undefined {
+  const home = homedir();
+  const candidates = [
+    join(home, "Documents", "Slippi"),
+    join(home, "OneDrive", "Documents", "Slippi"),
+    join(home, "Slippi"),
+  ];
+  return candidates.find((d) => existsSync(d) && statSync(d).isDirectory());
+}
+
+/** Double-click / no-argument mode: ask for the folder and code, then wait before closing. */
+async function interactive(): Promise<number> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const finish = async (code: number) => {
+    await rl.question("\nPress Enter to close.");
+    rl.close();
+    return code;
+  };
+  process.stdout.write("Melee Input Checker\nChecks your Slippi replays for signs of controller problems.\n\n");
+
+  const fallback = defaultReplayDir();
+  let dir = "";
+  for (;;) {
+    const hint = fallback ? ` [${fallback}]` : "";
+    const answer = cleanPath(
+      await rl.question(`Replay folder (you can drag the folder into this window)${hint}: `),
+    );
+    dir = resolve(answer || fallback || "");
+    if ((answer || fallback) && existsSync(dir) && statSync(dir).isDirectory()) break;
+    process.stdout.write(answer ? `  Can't find a folder at ${dir}\n` : "  Please enter a folder.\n");
+  }
+
+  let code = "";
+  for (;;) {
+    code = normalizeCode(await rl.question("Your connect code (e.g. ABCD#123): "));
+    if (/^[A-Z0-9]{1,8}#\d{1,4}$/.test(code)) break;
+    process.stdout.write("  That doesn't look like a connect code. It should look like ABCD#123.\n");
+  }
+  process.stdout.write("\n");
+
+  try {
+    return await finish(run({ dir, code, recursive: true, json: false, verbose: false }));
+  } catch (err) {
+    if (!(err instanceof UserError)) throw err;
+    process.stdout.write(`${err.message}\n`);
+    return finish(err.exitCode);
+  }
+}
+
+async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
@@ -35,31 +123,36 @@ function main() {
     },
   });
 
-  if (values.help || positionals.length === 0) {
+  if (values.help) {
     process.stdout.write(HELP);
-    process.exit(values.help ? 0 : 1);
+    return 0;
   }
-  if (!values.code) {
-    process.stderr.write("Error: --code is required (e.g. --code ABCD#123)\n");
-    process.exit(1);
+  if (positionals.length === 0 && !values.code) {
+    if (process.stdin.isTTY && process.stdout.isTTY) return interactive();
+    process.stdout.write(HELP);
+    return 1;
   }
-  const dir = resolve(positionals[0]);
-  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-    process.stderr.write(`Error: ${dir} is not a directory\n`);
-    process.exit(1);
-  }
-  const code = normalizeCode(values.code);
-  const limit = values.limit ? Number.parseInt(values.limit, 10) : undefined;
-  if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) {
-    process.stderr.write("Error: --limit must be a positive integer\n");
-    process.exit(1);
-  }
+  if (positionals.length === 0) throw new UserError("Please give the replay folder, e.g. ~/Documents/Slippi");
+  if (!values.code) throw new UserError("--code is required (e.g. --code ABCD#123)");
+  return run({
+    dir: positionals[0],
+    code: values.code,
+    limit: parseLimit(values.limit),
+    recursive: !values["no-recursive"],
+    json: values.json,
+    verbose: values.verbose,
+  });
+}
 
-  let files = findSlpFiles(dir, !values["no-recursive"]);
-  if (files.length === 0) {
-    process.stderr.write(`No .slp files found in ${dir}\n`);
-    process.exit(1);
-  }
+function run(opts: RunOptions): number {
+  const dir = resolve(opts.dir);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new UserError(`${dir} is not a folder`);
+  const code = normalizeCode(opts.code);
+  const { limit } = opts;
+  const values = { json: opts.json, verbose: opts.verbose };
+
+  let files = findSlpFiles(dir, opts.recursive);
+  if (files.length === 0) throw new UserError(`No .slp replay files found in ${dir}`);
   // Slippi names files Game_YYYYMMDDTHHMMSS.slp, so newest are last when sorted.
   if (limit) files = files.reverse();
 
@@ -108,13 +201,12 @@ function main() {
   }
   if (progress) process.stderr.write("\r\x1b[K");
 
-  if (total.games === 0) {
-    process.stderr.write(
+  if (total.games === 0)
+    throw new UserError(
       `No games found for ${code} in ${scanned} replay(s). Check the connect code ` +
-        `(replays before Slippi 3.9 may not record it unless metadata includes it).\n`,
+        `(replays before Slippi 3.9 may not record it unless metadata includes it).`,
+      2,
     );
-    process.exit(2);
-  }
 
   const findings = evaluate(total);
   const instantRatio = ratio(total.travel.instant, total.travel.transitions);
@@ -168,10 +260,22 @@ function main() {
       ) + "\n",
     );
   }
-  process.exit(overall === "problem" ? 3 : 0);
+  return overall === "problem" ? 3 : 0;
 }
 
 const ratio = (a: number, b: number) => (b > 0 ? Number((a / b).toFixed(4)) : null);
 const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
 
-main();
+main().then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err) => {
+    if (err instanceof UserError) {
+      process.stderr.write(`Error: ${err.message}\n`);
+      process.exitCode = err.exitCode;
+    } else {
+      throw err;
+    }
+  },
+);
