@@ -1,0 +1,91 @@
+# slippi-controller-doctor
+
+Point it at your folder of Slippi replays (`.slp`), give it your connect code, and it reads your recorded inputs to look for signs of controller hardware problems:
+
+| Check | What it looks for | Why it matters |
+| --- | --- | --- |
+| **Snapback (X / Y)** | After you release the stick from a hard hold, it briefly reads on the *opposite* side for 1–2 frames | Unwanted dashbacks, turnarounds, jumps, fastfalls |
+| **Resting center** | Most common near-center raw X value (should be ≈ 0) | Off-center sticks eat the dead zone → drift |
+| **Main / C-stick drift** | The stick sitting motionless at a light tilt for ≥ 1 second, repeatedly | Stick not returning to center |
+| **Cardinal & diagonal reach** | Max value reached in each of the 8 directions | Worn gate/notches, bad calibration, failing pot |
+| **Raw X range** | Max raw value left and right (Melee needs 80) | Miscalibration or worn stick box |
+| **Trigger resting value** | Analog L/R value while not pressed | Accidental light shields / air dodges |
+| **Trigger click dropouts** | The digital L/R click dropping for 1–2 frames while the trigger is fully held | Worn digital switch → missed wavedashes, techs, shields |
+| **Button chatter** | A press, a release of exactly one frame, then another press | Dirty/worn switch registering one press as two |
+
+Each check is graded **OK / WATCH / PROBLEM**, or **N/A** when there isn't enough data (e.g. you never pushed that direction).
+
+> These are heuristics from recorded inputs, not a hardware test. Use them to know what to check with an input viewer or controller tester.
+
+## Install
+
+Requires Node.js 18+.
+
+```bash
+git clone <this repo>
+cd slippi-controller-doctor
+npm install
+npm run build
+```
+
+## Usage
+
+```bash
+node dist/cli.js "<path to your Slippi folder>" --code ABCD#123
+```
+
+Slippi saves replays to `Documents/Slippi` by default, in monthly sub-folders; the tool searches sub-folders automatically.
+
+Options:
+
+| Flag | Description |
+| --- | --- |
+| `-c, --code <code>` | Connect code to analyze (required). Case-insensitive; `ABCD-123` also works. |
+| `-n, --limit <n>` | Only analyze your newest *n* games (useful after swapping controllers). |
+| `--no-recursive` | Don't search sub-folders. |
+| `--json` | Machine-readable output, including per-game metrics so you can see trends over time. |
+| `-v, --verbose` | Explain every check, not just the flagged ones. |
+
+Exit codes: `0` no problems found, `1` usage error, `2` no games for that code, `3` a PROBLEM was found.
+
+### Example
+
+```
+Controller report for LITE#639
+  Games:      6 analyzed of 61 .slp files (55 without this player, 0 unreadable)
+  Play time:  3.9 minutes (14,064 frames)
+
+[ OK    ] Main stick snapback (X axis)
+          0 of 156 releases from a hard hold bounced to the opposite side (0.0%).
+[ OK    ] Main stick cardinal reach
+          Right: 1.000, Left: 1.000, Up: 1.000, Down: 1.000
+[ OK    ] L trigger digital click dropouts
+          0 of 154 digital L presses briefly dropped out while fully held (0.0%).
+...
+Overall: No likely controller problems detected.
+```
+
+More games give more reliable results. A few hours of play is a good sample.
+
+## How it works
+
+Replays are parsed with [`@slippi/slippi-js`](https://github.com/project-slippi/slippi-js). The connect code is matched against the game-start settings (Slippi 3.9+) or the replay metadata. For each matching game, the player's per-frame **pre-frame inputs** are extracted: processed stick and C-stick, raw stick X, physical analog L/R, and physical buttons. Detection runs per game, then the statistics are merged and graded.
+
+- `src/extract.ts`: find replays, match the connect code, extract input frames
+- `src/analyze.ts`: detectors (snapback, drift, reach, triggers, buttons) and mergeable stats
+- `src/evaluate.ts`: turns stats into graded findings
+- `src/thresholds.ts`: all detection constants and severity cut-offs in one place
+- `src/cli.ts`, `src/report.ts`: command line and text report
+
+### Caveats
+
+- Stick values in replays are Melee's **processed** values (after the dead zone and any UCF/controller-fix processing). Only the X axis has a raw value recorded, so center offset and raw range are X-only.
+- Snapback that a modded controller or firmware filters out won't show up, and that's expected: the tool measures what the game actually saw.
+- Thresholds are first-pass estimates. If you have replays from controllers with known issues, tuning `src/thresholds.ts` against them is the best way to improve accuracy.
+
+## Development
+
+```bash
+npm test        # unit tests (vitest)
+npm run build   # compile TypeScript to dist/
+```

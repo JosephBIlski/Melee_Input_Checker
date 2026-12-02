@@ -1,0 +1,38 @@
+{
+  "name": "slippi-controller-doctor",
+  "version": "0.1.0",
+  "description": "Analyze Slippi (.slp) Melee replays for a player connect code and flag likely controller hardware problems (snapback, drift, worn gates, trigger and button issues).",
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "start": "node dist/cli.js",
+    "prepare": "tsc"
+  },
+  "keywords": [
+    "melee",
+    "slippi",
+    "slp",
+    "controller",
+    "gamecube",
+    "snapback"
+  ],
+  "dependencies": {
+    "@slippi/slippi-js": "^9.1.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "bin": {
+    "slippi-controller-doctor": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
